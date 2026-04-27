@@ -105,7 +105,7 @@ func (zd *ZfsDriver) getVolume(name string) (*volume.Volume, error) {
 
 	ts, err := ds.GetCreation()
 	if err != nil {
-		log.WithError(err).Error("Failed to get creation property from zfs dataset")
+		log.WithError(err).WithField("name", name).Warn("failed to read creation property; returning volume without timestamp")
 		return &volume.Volume{Name: name, Mountpoint: mp}, nil
 	}
 

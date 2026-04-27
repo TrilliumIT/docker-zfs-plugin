@@ -20,7 +20,6 @@
     "ineffassign",
     "interfacer",
     "maligned",
-    "megacheck",
     "misspell",
     "nakedret",
     "safesql",

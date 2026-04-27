@@ -14,59 +14,61 @@ import (
 	"github.com/coreos/go-systemd/activation"
 	"github.com/docker/go-plugins-helpers/volume"
 	log "github.com/sirupsen/logrus"
-	"github.com/urfave/cli"
+	"github.com/urfave/cli/v3"
 )
 
-const (
-	version         = "1.0.5"
-	shutdownTimeout = 10 * time.Second
-)
+// version is injected at build time via -ldflags "-X main.version=...".
+var version = "dev"
+
+const shutdownTimeout = 10 * time.Second
 
 func main() {
-
 	verbose := false
-	app := cli.NewApp()
-	app.Name = "docker-zfs-plugin"
-	app.Usage = "Docker ZFS Plugin"
-	app.Version = version
-	app.Flags = []cli.Flag{
-		cli.StringSliceFlag{
-			Name:  "dataset-name",
-			Usage: "Name of the ZFS dataset to be used. It will be created if it doesn't exist.",
+	cmd := &cli.Command{
+		Name:    "docker-zfs-plugin",
+		Usage:   "Docker ZFS Plugin",
+		Version: version,
+		Flags: []cli.Flag{
+			&cli.StringSliceFlag{
+				Name:  "dataset-name",
+				Usage: "Name of the ZFS dataset to be used. It will be created if it doesn't exist.",
+			},
+			&cli.BoolFlag{
+				Name:        "verbose",
+				Usage:       "verbose output",
+				Destination: &verbose,
+			},
 		},
-		cli.BoolFlag{
-			Name:        "verbose",
-			Usage:       "verbose output",
-			Destination: &verbose,
+		Before: func(ctx context.Context, _ *cli.Command) (context.Context, error) {
+			if verbose {
+				log.SetLevel(log.DebugLevel)
+			}
+			return ctx, nil
 		},
+		Action: Run,
 	}
-	app.Action = Run
-	app.Before = func(c *cli.Context) error {
-		if verbose {
-			log.SetLevel(log.DebugLevel)
-		}
-		return nil
-	}
-	err := app.Run(os.Args)
-	if err != nil {
-		panic(err)
+
+	if err := cmd.Run(context.Background(), os.Args); err != nil {
+		log.WithError(err).Error("application error")
+		os.Exit(1)
 	}
 }
 
-// Run runs the driver
-func Run(ctx *cli.Context) error {
-	if ctx.String("dataset-name") == "" {
+// Run runs the driver.
+func Run(_ context.Context, cmd *cli.Command) error {
+	datasets := cmd.StringSlice("dataset-name")
+	if len(datasets) == 0 {
 		return fmt.Errorf("zfs dataset name is a required field")
 	}
 
-	d, err := zfsdriver.NewZfsDriver(ctx.StringSlice("dataset-name")...)
+	d, err := zfsdriver.NewZfsDriver(datasets...)
 	if err != nil {
 		return err
 	}
 	h := volume.NewHandler(d)
-	errCh := make(chan error)
+	errCh := make(chan error, 1)
 
-	listeners, _ := activation.Listeners() // wtf coreos, this funciton never returns errors
+	listeners, _ := activation.Listeners() // coreos: never returns an error
 	if len(listeners) > 1 {
 		log.Warn("driver does not support multiple sockets")
 	}
@@ -79,28 +81,29 @@ func Run(ctx *cli.Context) error {
 		go func() { errCh <- h.Serve(l) }()
 	}
 
-	c := make(chan os.Signal)
-	defer close(c)
-	signal.Notify(c, os.Interrupt)
-	signal.Notify(c, syscall.SIGTERM)
+	sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 
 	select {
 	case err = <-errCh:
 		log.WithError(err).Error("error running handler")
-		close(errCh)
-	case <-c:
+	case <-sigCtx.Done():
 	}
 
 	toCtx, toCtxCancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer toCtxCancel()
 	if sErr := h.Shutdown(toCtx); sErr != nil {
-		err = sErr
-		log.WithError(err).Error("error shutting down handler")
+		log.WithError(sErr).Error("error shutting down handler")
+		if err == nil {
+			err = sErr
+		}
 	}
 
 	if hErr := <-errCh; hErr != nil && !errors.Is(hErr, http.ErrServerClosed) {
-		err = hErr
-		log.WithError(err).Error("error in handler after shutdown")
+		log.WithError(hErr).Error("error in handler after shutdown")
+		if err == nil {
+			err = hErr
+		}
 	}
 
 	return err
