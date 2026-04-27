@@ -1,0 +1,10 @@
+# /etc/conf.d/docker-zfs-plugin
+#
+# Fully-qualified ZFS dataset under which Docker volumes will be created.
+# Must already exist or the plugin will create it on first start.
+DATASET_NAME="tank/docker-volumes"
+
+# Extra arguments passed verbatim to the plugin. Examples:
+#   --verbose                       enable debug logging
+#   --dataset-name pool2/docker     add a second root dataset
+EXTRA_ARGS=""

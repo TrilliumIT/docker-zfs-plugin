@@ -1,0 +1,20 @@
+#!/sbin/openrc-run
+
+description="Docker ZFS volume plugin"
+
+: "${DATASET_NAME:=tank/docker-volumes}"
+: "${EXTRA_ARGS:=}"
+
+command="/usr/local/bin/docker-zfs-plugin"
+command_args="--dataset-name ${DATASET_NAME} ${EXTRA_ARGS}"
+command_user="root"
+supervisor="supervise-daemon"
+respawn_delay=5
+respawn_max=10
+output_log="/var/log/${RC_SVCNAME}.log"
+error_log="/var/log/${RC_SVCNAME}.log"
+
+depend() {
+	need zfs-import zfs-mount
+	before docker
+}
