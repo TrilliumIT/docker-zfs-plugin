@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 - Build: `./make.sh` runs `go build -ldflags "-X main.version=$(git describe --tags --always --dirty)" -o bin/docker-zfs-plugin .`. Direct `go build ./...` works for iteration but produces a binary reporting `version = "dev"`.
 - Versioning: `var version = "dev"` in `main.go` is overwritten at link time from `git describe`. There is no source-of-truth version constant to keep in sync — git tags are authoritative. The CLI exposes it via `--version`.
-- Lint: legacy `gometalinter` config lives in `.gometalinter.json` (vet, vetshadow, errcheck, gosec, etc.). The repo predates `golangci-lint`; running `go vet ./...` is the practical replacement and is currently clean.
+- Lint: `go vet ./...` is the project's static check and is currently clean. The repo predates `golangci-lint`; adopt it if richer checks are wanted. (The legacy `.gometalinter.json` was removed — gometalinter has been archived since 2018.)
 - Tests: there are no test files in this repo. Do not assume a test suite exists — add tests under the relevant package if introducing them.
 - Run locally (requires root + ZFS): `sudo ./bin/docker-zfs-plugin --dataset-name <pool>/docker-volumes [--verbose]`.
 

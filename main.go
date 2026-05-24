@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"os"
 	"os/signal"
@@ -45,7 +44,7 @@ func main() {
 			}
 			return ctx, nil
 		},
-		Action: Run,
+		Action: run,
 	}
 
 	if err := cmd.Run(context.Background(), os.Args); err != nil {
@@ -54,11 +53,10 @@ func main() {
 	}
 }
 
-// Run runs the driver.
-func Run(_ context.Context, cmd *cli.Command) error {
+func run(_ context.Context, cmd *cli.Command) error {
 	datasets := cmd.StringSlice("dataset-name")
 	if len(datasets) == 0 {
-		return fmt.Errorf("zfs dataset name is a required field")
+		return errors.New("zfs dataset name is a required field")
 	}
 
 	d, err := zfsdriver.NewZfsDriver(datasets...)
@@ -84,27 +82,37 @@ func Run(_ context.Context, cmd *cli.Command) error {
 	sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	var (
+		runErr         error
+		shutdownNeeded bool
+	)
 	select {
-	case err = <-errCh:
-		log.WithError(err).Error("error running handler")
+	case serveErr := <-errCh:
+		// Serve returned before any signal arrived; the goroutine has exited,
+		// so we must not block on errCh again below.
+		if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+			log.WithError(serveErr).Error("error running handler")
+			runErr = serveErr
+		}
 	case <-sigCtx.Done():
+		shutdownNeeded = true
+	}
+
+	if !shutdownNeeded {
+		return runErr
 	}
 
 	toCtx, toCtxCancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer toCtxCancel()
 	if sErr := h.Shutdown(toCtx); sErr != nil {
 		log.WithError(sErr).Error("error shutting down handler")
-		if err == nil {
-			err = sErr
-		}
+		runErr = errors.Join(runErr, sErr)
 	}
 
 	if hErr := <-errCh; hErr != nil && !errors.Is(hErr, http.ErrServerClosed) {
 		log.WithError(hErr).Error("error in handler after shutdown")
-		if err == nil {
-			err = hErr
-		}
+		runErr = errors.Join(runErr, hErr)
 	}
 
-	return err
+	return runErr
 }
